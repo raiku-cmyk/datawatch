@@ -8,9 +8,12 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Human-readable formatting. Bytes are decimal (1 GB = 1,000,000,000 B) to match Android Settings. */
+/**
+ * Human-readable formatting. Bytes are decimal (1 GB = 1,000,000,000 B) to match Android
+ * Settings. The scale starts at MB: smaller amounts are shown as a fraction of an MB
+ * (e.g. 33 KB -> "0.03 MB") rather than dropping to KB/B.
+ */
 object Fmt {
-    private const val KB = 1_000.0
     private const val MB = 1_000_000.0
     private const val GB = 1_000_000_000.0
 
@@ -19,19 +22,20 @@ object Fmt {
         return when {
             v >= GB -> String.format(Locale.US, "%.2f GB", v / GB)
             v >= MB -> String.format(Locale.US, "%.1f MB", v / MB)
-            v >= KB -> String.format(Locale.US, "%.0f KB", v / KB)
-            else -> "$b B"
+            v > 0.0 -> String.format(Locale.US, "%.2f MB", v / MB)
+            else -> "0.0 MB"
         }
     }
 
-    /** Compact form for chart axes / tight spots. */
+    /** Compact form for the Quick Settings tile / tight spots. */
     fun bytesShort(b: Long): String {
         val v = abs(b).toDouble()
         return when {
             v >= GB -> String.format(Locale.US, "%.1fG", v / GB)
-            v >= MB -> String.format(Locale.US, "%.0fM", v / MB)
-            v >= KB -> String.format(Locale.US, "%.0fK", v / KB)
-            else -> "${b}B"
+            v >= 10 * MB -> String.format(Locale.US, "%.0fM", v / MB)
+            v >= MB -> String.format(Locale.US, "%.1fM", v / MB)
+            v > 0.0 -> String.format(Locale.US, "%.2fM", v / MB)
+            else -> "0M"
         }
     }
 

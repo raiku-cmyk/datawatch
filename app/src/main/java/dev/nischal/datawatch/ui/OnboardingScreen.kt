@@ -69,9 +69,22 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private fun formatGb(bytes: Long): String {
-    val s = String.format(Locale.US, "%.2f", bytes / 1_000_000_000.0)
-    return s.trimEnd('0').trimEnd('.')
+private const val UNIT_MB = "MB"
+private const val UNIT_GB = "GB"
+
+private fun unitMultiplier(unit: String): Double =
+    if (unit == UNIT_GB) 1_000_000_000.0 else 1_000_000.0
+
+/** Formats a byte count for the plan field in the chosen unit, trimming trailing zeros. */
+private fun formatAmount(bytes: Long, unit: String): String {
+    val s = String.format(Locale.US, "%.2f", bytes / unitMultiplier(unit))
+    return s.trimEnd('0').trimEnd('.').ifEmpty { "0" }
+}
+
+/** Parses the plan field (e.g. "500" MB, "1.5" GB) into bytes. Invalid input becomes 0. */
+private fun parseAmount(text: String, unit: String): Long {
+    val v = text.replace(',', '.').toDoubleOrNull() ?: 0.0
+    return (v * unitMultiplier(unit)).toLong().coerceAtLeast(0L)
 }
 
 @Composable
@@ -93,10 +106,18 @@ fun OnboardingScreen(
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
 
-    var limitText by rememberSaveable { mutableStateOf(if (firstRun) "5" else formatGb(prefs.limitBytes)) }
+    // Plans are entered in MB by default, with an optional switch to GB.
+    var unit by rememberSaveable {
+        mutableStateOf(if (firstRun || prefs.limitBytes < 1_000_000_000L) UNIT_MB else UNIT_GB)
+    }
+    var limitText by rememberSaveable {
+        mutableStateOf(if (firstRun) "500" else formatAmount(prefs.limitBytes, unit))
+    }
     var startEpoch by rememberSaveable { mutableLongStateOf(if (firstRun) LocalDate.now().toEpochDay() else prefs.startEpochDay) }
     var validity by rememberSaveable { mutableStateOf(if (firstRun) Validity.MONTHLY else prefs.validity) }
     var daysText by rememberSaveable { mutableStateOf(prefs.customDays.toString()) }
+    // Set when the user skips Usage Access on first run: that path only makes sense with demo data.
+    var skipToDemo by rememberSaveable { mutableStateOf(false) }
 
     ScreenBg {
         Column(
@@ -110,13 +131,13 @@ fun OnboardingScreen(
                 PermissionStage(
                     granted = granted,
                     onOpenSettings = { UsageAccess.openSettings(ctx) },
-                    onContinue = { stage = 1 }
+                    onContinue = { stage = 1 },
+                    onSkip = { skipToDemo = true; stage = 1 }
                 )
             } else {
                 val start = LocalDate.ofEpochDay(startEpoch)
                 val today = LocalDate.now()
-                val gb = limitText.replace(',', '.').toDoubleOrNull() ?: 0.0
-                val limitBytes = (gb * 1_000_000_000.0).toLong().coerceAtLeast(0L)
+                val limitBytes = parseAmount(limitText, unit)
                 val days = daysText.toIntOrNull()?.coerceIn(1, 365) ?: 30
                 val plan = Plan(limitBytes, start, validity, days)
                 val period = Periods.current(plan, today)
@@ -126,7 +147,15 @@ fun OnboardingScreen(
                 PlanStage(
                     firstRun = firstRun,
                     limitText = limitText,
-                    onLimit = { v -> limitText = v.filter { it.isDigit() || it == '.' || it == ',' }.take(7) },
+                    onLimit = { v -> limitText = v.filter { it.isDigit() || it == '.' || it == ',' }.take(8) },
+                    unit = unit,
+                    onUnit = { newUnit ->
+                        if (newUnit != unit) {
+                            val bytes = parseAmount(limitText, unit)
+                            unit = newUnit
+                            limitText = formatAmount(bytes, newUnit)
+                        }
+                    },
                     start = start,
                     onStart = { startEpoch = it },
                     validity = validity,
@@ -136,7 +165,8 @@ fun OnboardingScreen(
                     endDate = period.endExclusive,
                     daysLeft = daysLeft,
                     perDay = perDay,
-                    enabled = gb > 0 && daysLeft > 0,
+                    enabled = limitBytes > 0 && daysLeft > 0,
+                    useDemo = skipToDemo,
                     onCancel = onCancel,
                     onSave = {
                         AppGraph.prefs.update {
@@ -146,6 +176,7 @@ fun OnboardingScreen(
                                 validity = validity,
                                 customDays = days,
                                 onboarded = true,
+                                demoMode = if (firstRun) skipToDemo else it.demoMode,
                                 highestFired = 0,
                                 periodKey = ""
                             )
@@ -159,7 +190,7 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun PermissionStage(granted: Boolean, onOpenSettings: () -> Unit, onContinue: () -> Unit) {
+private fun PermissionStage(granted: Boolean, onOpenSettings: () -> Unit, onContinue: () -> Unit, onSkip: () -> Unit) {
     Spacer(Modifier.height(36.dp))
     Box(
         Modifier
@@ -209,7 +240,7 @@ private fun PermissionStage(granted: Boolean, onOpenSettings: () -> Unit, onCont
     } else {
         PrimaryButton("Open Usage Access settings", onOpenSettings)
         Spacer(Modifier.height(10.dp))
-        GhostButton("Skip for now — explore with demo data", onContinue)
+        GhostButton("Skip for now — explore with demo data", onSkip)
     }
     Text(
         "On the next screen, find DataWatch in the list and switch Usage Access on, then come back here.",
@@ -237,6 +268,8 @@ private fun PlanStage(
     firstRun: Boolean,
     limitText: String,
     onLimit: (String) -> Unit,
+    unit: String,
+    onUnit: (String) -> Unit,
     start: LocalDate,
     onStart: (Long) -> Unit,
     validity: Validity,
@@ -247,6 +280,7 @@ private fun PlanStage(
     daysLeft: Int,
     perDay: Long,
     enabled: Boolean,
+    useDemo: Boolean,
     onCancel: (() -> Unit)?,
     onSave: () -> Unit
 ) {
@@ -266,15 +300,32 @@ private fun PlanStage(
 
     Label("DATA LIMIT")
     Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
-        value = limitText,
-        onValueChange = onLimit,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        suffix = { Text("GB", color = TextMid, fontSize = 14.sp) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        shape = RoundedCornerShape(16.dp),
-        colors = fieldColors()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = limitText,
+            onValueChange = onLimit,
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            placeholder = { Text(if (unit == UNIT_MB) "500" else "5", color = TextLow, fontSize = 16.sp) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            shape = RoundedCornerShape(16.dp),
+            colors = fieldColors()
+        )
+        Spacer(Modifier.width(10.dp))
+        Segmented(
+            options = listOf(UNIT_MB, UNIT_GB),
+            selected = if (unit == UNIT_MB) 0 else 1,
+            modifier = Modifier.width(124.dp)
+        ) { i -> onUnit(if (i == 0) UNIT_MB else UNIT_GB) }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        when {
+            useDemo -> "MB or GB — switch units with the buttons. Demo data is on because Usage Access was skipped."
+            unit == UNIT_MB -> "Enter your plan in megabytes (MB), or switch to GB for larger plans."
+            else -> "Enter your plan in gigabytes (GB), or switch to MB for smaller plans."
+        },
+        color = TextLow, fontSize = 12.sp, lineHeight = 17.sp
     )
     Spacer(Modifier.height(20.dp))
 
