@@ -4,6 +4,8 @@ A private, offline Android app that tracks mobile data usage against your own pl
 
 No accounts, no ads, no analytics — and no `INTERNET` permission at all, so the app cannot send anything anywhere.
 
+**Download:** grab the installable APK from [Releases](../../releases/tag/v1.0) (debug-signed, Android 10+), or build it yourself below.
+
 | Home | Per-app usage | History |
 |---|---|---|
 | ![Home](shots/03-home.jpg) | ![Apps](shots/04-apps.jpg) | ![History](shots/05-history.jpg) |
