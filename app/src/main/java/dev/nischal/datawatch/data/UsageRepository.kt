@@ -120,7 +120,7 @@ class UsageRepository(
         val demo = prefs.demoMode
         var effectivePeriod = period
 
-        val usedPeriod: Long
+        var usedPeriod: Long
         val usedToday: Long
         val used7d: Long
         val mapPeriod: Map<Int, Long>
@@ -158,6 +158,10 @@ class UsageRepository(
         val budget = remaining / daysLeft
 
         val appSum = mapPeriod.values.sum()
+        // The device summary and the sum of per-UID buckets are collected by different kernel
+        // providers and can differ by a few KB (pending flush, offload). Never let the headline
+        // read lower than the per-app total.
+        if (!demo && access && appSum > usedPeriod) usedPeriod = appSum
         val other = (usedPeriod - appSum).coerceAtLeast(0L)
 
         // ---- Alerts: 50 / 80 / 100 % of the period limit, once per threshold per period ----
@@ -239,15 +243,33 @@ class UsageRepository(
         else -> "You've used 50% of your plan (${Fmt.bytes(used)} of ${Fmt.bytes(limit)})."
     }
 
-    private fun toAppList(map: Map<Int, Long>): List<AppUsage> =
-        map.entries.asSequence()
-            .filter { it.value > 0 }
-            .sortedByDescending { it.value }
-            .map { (uid, bytes) ->
-                val id = apps.resolve(uid)
-                AppUsage(uid, id.label, id.pkg, bytes, id.kind)
+    private fun toAppList(map: Map<Int, Long>): List<AppUsage> {
+        // Several raw UIDs can resolve to the same identity (all system UIDs, all removed app
+        // UIDs, work-profile UIDs), so merge their bytes into a single truthful row instead of
+        // showing duplicate "Uninstalled apps" rows.
+        val merged = HashMap<Int, AppUsage>()
+        for ((uid, bytes) in map) {
+            if (bytes <= 0) continue
+            val id = apps.resolve(uid)
+            val rowUid = when (id.kind) {
+                AppKind.TETHER -> AppInfoResolver.UID_TETHERING
+                AppKind.REMOVED -> AppInfoResolver.UID_REMOVED
+                AppKind.SYSTEM -> if (id.label == AppInfoResolver.LABEL_OTHER_USER) {
+                    AppInfoResolver.UID_OTHER_USER_GROUP
+                } else {
+                    AppInfoResolver.UID_SYSTEM_GROUP
+                }
+                AppKind.APP -> uid
             }
-            .toList()
+            val existing = merged[rowUid]
+            merged[rowUid] = if (existing == null) {
+                AppUsage(rowUid, id.label, id.pkg, bytes, id.kind)
+            } else {
+                existing.copy(bytes = existing.bytes + bytes)
+            }
+        }
+        return merged.values.sortedByDescending { it.bytes }
+    }
 
     /**
      * Our own 30-day history. Days already cached are reused; today is always re-queried and

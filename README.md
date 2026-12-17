@@ -29,12 +29,21 @@ Plan setup accepts **MB** (default) or **GB**: ![Plan setup](shots/21-plan-mb.jp
 
 ## How it reads usage
 
-- `NetworkStatsManager.querySummaryForDevice(TYPE_MOBILE, …)` for device totals.
-- `NetworkStatsManager.querySummary(TYPE_MOBILE, …)` for per-UID usage.
-- Mobile only — Wi-Fi is never queried.
-- `NetworkTemplate` is `@SystemApi`, so the app uses the public `(networkType, subscriberId)` entry points and tries `null` then `""` as the subscriber id, remembering the first strategy that works on the device.
-- Uninstalled apps (UIDs that no longer resolve) and hotspot/tethering (`UID -5`) get their own rows. Apps sharing a UID are grouped and counted once.
-- Anything NetworkStats doesn't assign to an app is shown as **Other / unattributed** so totals reconcile.
+- **Device total:** `NetworkStatsManager.querySummaryForDevice(TYPE_MOBILE, …)` — the same system counters Android's own data usage screen is built on.
+- **Per-app usage:** `NetworkStatsManager.querySummary(TYPE_MOBILE, …)`, summed per UID.
+- **Mobile only — Wi-Fi is never queried.** Wi-Fi calling and Wi-Fi-offloaded traffic are not part of a mobile plan's counters.
+- `NetworkTemplate` is `@SystemApi`, so the app uses the public `(networkType, subscriberId)` entry points. Different phones expect `null` or `""` as the subscriber id, and a wrong id returns **0 rather than an error** — so every strategy (device summary, user summary, per-UID summary, `null` and `""`) is queried and the largest answer is used. The same applies per app. If a phone still reports 0, **Settings → Diagnostics** shows the source that answered.
+- The plan total is never allowed to read lower than the sum of the app rows when the kernel providers disagree by a few KB.
+- Uninstalled apps, hotspot/tethering (`UID -5`), system UIDs and work-profile UIDs are each merged into a single row. Apps sharing a UID are grouped and counted once.
+- Anything the device total has that per-app buckets don't assign is shown as **Other / unattributed** so totals reconcile.
+
+### What it can still miss (be aware)
+
+- **Not real-time.** Android flushes NetworkStats in batches, and DataWatch reads them on open, on tile open and hourly. A number can lag the live counter by a few KB and alerts can be up to an hour late.
+- **Dual SIM.** The public API's `null` subscriber id may cover only the default data SIM. DataWatch does not ask for phone permissions to read SIM serials, so usage on a second SIM can be missing on some phones. Compare with Settings → SIM → App data usage.
+- **OEM skins / unusual subscriber ids.** If a manufacturer's NetworkStats rejects every public strategy, the device total stays at 0 and Diagnostics shows an error note.
+- **Before install / after reboot.** Android keeps daily NetworkStats buckets for roughly 90 days, so a plan period that started before you installed DataWatch is still read. Our own 30-day history file only keeps what has been synced since install.
+- **Carrier billing differences.** Zero-rated/free data, carrier rounding and operator-side cycle times are not known to the app; the plan limit and cycle are the ones you enter.
 
 ## Battery
 
@@ -66,7 +75,7 @@ On first launch the app walks through granting **Usage Access** (Settings → Sp
 Both read the same kernel counters, so numbers land within a few MB once the period matches.
 
 - Android's screen follows your carrier's billing cycle; DataWatch follows the start date and validity you set.
-- The sum of per-app rows is usually a little lower than the device total (tethering, UID 0/kernel, removed apps, VPN). DataWatch shows that gap as **Other / unattributed** instead of hiding it.
+- The device summary and the sum of per-app rows come from different kernel accounting providers and can differ by a few KB. DataWatch uses the larger of the two and shows any positive gap as **Other / unattributed** instead of hiding it.
 - Size units are decimal (1 GB = 1,000,000,000 bytes), matching Android Settings.
 - OEM skins (One UI, HyperOS, ColorOS) may keep their own numbers; compare against Settings, not the OEM widget.
 - Existing installs from v1.0 that never explicitly toggled Demo data switch to live tracking automatically on upgrade.
@@ -85,4 +94,4 @@ app/src/main/java/dev/nischal/datawatch/
 
 ## Status
 
-Verified on an Android 16 emulator: onboarding through the real Android Usage Access screen, MB/GB plan entry and unit conversion, live `NetworkStatsManager` path by default, demo toggle, per-app list, history, alert at 80 %, ongoing notification and the Quick Settings tile. Not yet verified on a physical phone (OEM subscriber-id quirks, dual SIM, real tethering buckets, Doze timing, reboot persistence).
+Verified on an Android 16 emulator: onboarding through the real Android Usage Access screen, MB/GB plan entry and unit conversion, live `NetworkStatsManager` path by default (largest-answer strategy selection, diagnostics reconciling device total and app sum), merged system/removed-app rows, demo toggle, per-app list, history, alert at 80 %, ongoing notification and the Quick Settings tile. Not yet verified on a physical phone (OEM subscriber-id quirks, dual SIM, real tethering buckets, Doze timing, reboot persistence).

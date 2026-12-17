@@ -50,7 +50,12 @@ fun AppsScreen(snap: Snapshot) {
         1 -> snap.used7d
         else -> snap.usedPeriod
     }
-    val other = if (filter == 2) snap.otherPeriod else (total - list.sumOf { it.bytes }).coerceAtLeast(0L)
+    val appTotal = list.sumOf { it.bytes }
+    // Device summary and per-UID summary come from different kernel accounting providers and
+    // can differ by a few bytes/KB. Use the larger of the two as the 100% denominator so the
+    // donut, legend and list always agree; the gap only appears as "Other" when it is positive.
+    val denom = maxOf(total, appTotal).coerceAtLeast(1L)
+    val other = if (filter == 2) snap.otherPeriod else (total - appTotal).coerceAtLeast(0L)
     val range = when (filter) {
         0 -> "Today"
         1 -> "Last 7 days"
@@ -74,10 +79,13 @@ fun AppsScreen(snap: Snapshot) {
         Spacer(Modifier.height(14.dp))
 
         val top = list.take(4)
-        val rest = (total - top.sumOf { it.bytes }).coerceAtLeast(0L)
+        val moreApps = list.drop(4).sumOf { it.bytes }
+        val moreColor = Color(0xFF2B2B3D)
+        val otherColor = Color(0xFF3A3A52)
         val segments = ArrayList<Pair<Long, Color>>()
         top.forEachIndexed { i, a -> segments.add(a.bytes to ChartPalette[i % ChartPalette.size]) }
-        if (rest > 0) segments.add(rest to Color(0xFF2B2B3D))
+        if (moreApps > 0) segments.add(moreApps to moreColor)
+        if (other > 0) segments.add(other to otherColor)
 
         GlassCard(Modifier.fillMaxWidth()) {
             Label("WHERE IT GOES")
@@ -87,7 +95,7 @@ fun AppsScreen(snap: Snapshot) {
                     DonutChart(segments, Modifier.fillMaxSize(), stroke = 16.dp) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                Fmt.bytes(total), color = TextHi, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                Fmt.bytes(denom), color = TextHi, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                             Text("total", color = TextMid, fontSize = 10.sp)
@@ -99,11 +107,14 @@ fun AppsScreen(snap: Snapshot) {
                     top.forEachIndexed { i, a ->
                         LegendRow(
                             ChartPalette[i % ChartPalette.size], a.label,
-                            if (total > 0) Fmt.pct(a.bytes.toFloat() / total) else "0%"
+                            Fmt.pct(a.bytes.toFloat() / denom)
                         )
                     }
-                    if (rest > 0) {
-                        LegendRow(Color(0xFF2B2B3D), "Other", if (total > 0) Fmt.pct(rest.toFloat() / total) else "0%")
+                    if (moreApps > 0) {
+                        LegendRow(moreColor, "More apps", Fmt.pct(moreApps.toFloat() / denom))
+                    }
+                    if (other > 0) {
+                        LegendRow(otherColor, "Other / unattributed", Fmt.pct(other.toFloat() / denom))
                     }
                 }
             }
@@ -133,7 +144,7 @@ fun AppsScreen(snap: Snapshot) {
                         Text("Other / unattributed", color = TextHi, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            "System, kernel and tethering bytes that NetworkStats doesn't assign to an app",
+                            "Bytes in the device total that aren't tied to an app row — typically tethering, kernel or removed-app traffic",
                             color = TextLow, fontSize = 11.sp, lineHeight = 15.sp
                         )
                     }

@@ -9,6 +9,10 @@ import android.net.ConnectivityManager
  * Per-UID mobile usage via the public NetworkStatsManager.querySummary(networkType, subscriberId,
  * start, end). Each bucket is already aggregated per UID; rx + tx are summed. TYPE_MOBILE keeps
  * Wi-Fi out.
+ *
+ * Both subscriber-id strategies are queried and the map with the larger total is returned: a
+ * wrong subscriber id does not throw, it just returns an empty result, so taking the first
+ * non-null answer could silently drop all per-app data on some devices.
  */
 class PerAppStatsSource(context: Context) {
     private val nsm = context.getSystemService(NetworkStatsManager::class.java)
@@ -24,6 +28,9 @@ class PerAppStatsSource(context: Context) {
             "querySummary(null)" to null,
             "querySummary(\"\")" to ""
         )
+        var best: Map<Int, Long>? = null
+        var bestName: String? = null
+        var bestTotal = -1L
         for ((name, subscriberId) in attempts) {
             try {
                 val stats: NetworkStats? =
@@ -40,11 +47,19 @@ class PerAppStatsSource(context: Context) {
                 } finally {
                     runCatching { stats.close() }
                 }
-                strategy = name
-                return map
+                val total = map.values.sum()
+                if (total > bestTotal) {
+                    bestTotal = total
+                    best = map
+                    bestName = name
+                }
             } catch (t: Throwable) {
                 lastError = "${t.javaClass.simpleName}: ${t.message}"
             }
+        }
+        if (best != null) {
+            strategy = bestName ?: "none"
+            return best
         }
         return null
     }

@@ -150,7 +150,7 @@ fun SettingsScreen(
         GlassCard(Modifier.fillMaxWidth()) {
             Label("ABOUT")
             Spacer(Modifier.height(8.dp))
-            Text("DataWatch 1.1", color = TextHi, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("DataWatch 1.2", color = TextHi, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(4.dp))
             Text(
                 "No INTERNET permission · no accounts, ads or analytics · everything stays on this device.",
