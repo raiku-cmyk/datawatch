@@ -4,7 +4,7 @@ A private, offline Android app that tracks mobile data usage against your own pl
 
 No accounts, no ads, no analytics — and no `INTERNET` permission at all, so the app cannot send anything anywhere.
 
-**Download:** grab the installable APK from [Releases](../../releases/tag/v1.0) (debug-signed, Android 10+), or build it yourself below.
+**Download:** grab the installable APK from [Releases](https://github.com/raiku-cmyk/datawatch/releases/tag/v1.0) (debug-signed, Android 10+), or build it yourself below.
 
 | Home | Per-app usage | History |
 |---|---|---|
